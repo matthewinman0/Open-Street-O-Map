@@ -56,6 +56,12 @@
       <p>Placenames:<input type="checkbox" id="placenames" checked></p>
       <hr>
       <h3>Contours</h3>
+
+      <input type="radio" id="contour-version-classic" name="contour-version" value="classic">
+      <label for="contour-version-classic">Classic</label>
+      <input type="radio" id="contour-version-experimental" name="contour-version" value="experimental" checked>
+      <label for="contour-version-experimental">Experimental</label>
+
       <p>Contour Interval: <input type="number" id="contour-int" name="contour-interval" step="2.5" value="2.5" max="5" min="2.5">  m</p>
       <p>Contour Type: <select name="Contour Type" id="contour-type">
         <option value="mapterhorn">Mapterhorn</option>
@@ -143,7 +149,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.15.0/proj4.js"></script>
-<script src="./libs/maplibre-contour.min.js"></script>
+<script src="./libs/index.min.js"></script>
 <script type="module" src="main.js"></script>
 <script src="./export3.js"></script>
 <script src="./Tools/overlay.js"></script>

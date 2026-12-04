@@ -1,3 +1,6 @@
+import landformLayers, {GROUPS, ICONS, registerLandformIcons, kind, colorByKind,} from "./contours/contours.js";
+
+
 window.map = null;
 let is3D = false;
 let mapStyle = "Forest"; // default map style
@@ -34,13 +37,12 @@ console.log(tileUrl);
 var demSource = new mlcontour.DemSource({
   url: "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
   encoding: "terrarium", // "mapbox" or "terrarium" default="terrarium"
-  maxzoom: 12,
+  maxzoom: 15,
   worker: true, // offload isoline computation to a web worker to reduce jank
   cacheSize: 100, // number of most-recent tiles to cache
   timeoutMs: 10_000, // timeout on fetch requests
 });
 demSource.setupMaplibre(maplibregl);
-
 
 //  Style Loader - fetches and merges style layers
 async function loadStyle() {
@@ -175,14 +177,6 @@ document.getElementById("3d-buildings-toggle").addEventListener("change", (e) =>
   );
 });
 
-function toggleBuildings() {
-  const terrainEnabled = map.getTerrain() !== null;
-  map.setLayoutProperty(
-    "hillshade",
-    "visibility",
-    terrainEnabled ? "visible" : "none"
-  );
-}
 // Terrain exaggeration control
 document.getElementById("terrain-exaggeration").onchange = (e) => {
   const value = parseFloat(e.target.value);
@@ -285,8 +279,8 @@ window.mapReady = loadStyle().then(style => {
     map.__initialized = true;
     }
 
-    if (!map.getSource("contour-source")) {
-      map.addSource("contour-source", {
+    if (!map.getSource("contours")) {
+      map.addSource("contours", {
         type: "vector",
         tiles: [
           demSource.contourProtocolUrl({
@@ -307,18 +301,50 @@ window.mapReady = loadStyle().then(style => {
         maxzoom: 15,
       });
     }
-    if (!map.getLayer("contour-lines")) {
-      map.addLayer({
-        id: "contour-lines",
-        type: "line",
-        source: "contour-source",
-        "source-layer": "contours",
-        paint: {
-          "line-color": "rgba(0,0,0, 50%)",
-          "line-width": ["match", ["get", "level"], 1, 1, 0.5],
-        },
+
+    if (!map.getSource("landforms")) {
+      map.addSource("landforms", {
+        type: "vector",
+        tiles: [
+          demSource.landformProtocolUrl({
+            features: [
+              "knolls",
+              "depressions",
+              "banks",
+              "gullies",
+              "walls",
+              "formLines",
+              "brokenGround",
+              "boulders",
+            ],
+            // make the thresholds stricter or looser here, for example:
+            // thresholds: { knollMinHeight: 0.5, steepSlope: 45 },
+          }),
+        ],
+        maxzoom: 15,
+        minzoom: 14
       });
     }
+    registerLandformIcons(map);
+
+    if (map.getLayer("hillshade")) {
+      map.removeLayer("hillshade");
+    }
+    if (!map.getSource("dem")) {
+      map.addSource("dem", {
+        type: "raster-dem",
+        tiles: ["https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"],
+        minzoom: 0,
+        maxzoom: 15,
+        tileSize: 256,
+        encoding: "terrarium",
+      });
+    }
+
+    landformLayers.forEach(layer => {
+      map.addLayer(layer);
+    });
+
     map.addLayer({
       id: "Placenames",
       type: "symbol",
@@ -353,10 +379,8 @@ window.mapReady = loadStyle().then(style => {
     } else {
       map.setTerrain(null);
     }
-    toggleBuildings();
     
     // HUD
-    map.on("terrain", toggleBuildings);
     map.on("idle", saveMapState);
 
     map.on("moveend", () => {
@@ -443,64 +467,83 @@ document.getElementById("placenames").onchange = (e) => {
 };
 
 //instances in which contours need updates
-let contourType = document.getElementById("contour-type");
-let contourInt = document.getElementById("contour-int");
-contourInt.onchange = (e) => {
+document.getElementById("contour-int").onchange = (e) => {
   updateContours();
 }
-contourType.onchange = (e) => {
+document.getElementById("contour-type").onchange = (e) => {
   updateContours();
 }
+document.querySelectorAll('input[name="contour-version"]').forEach((radio) => {
+  radio.addEventListener("change", updateContours);
+});
 
 function updateContours() {
-  let value = contourType.value;
+  const contourType = document.getElementById("contour-type");
+  const contourInt = document.getElementById("contour-int");
+  const value = contourType.value;
   contourint = parseFloat(contourInt.value);
 
-  // remove existing contour layer
-  if (map.getLayer("contour-lines")) {
-    map.removeLayer("contour-lines");
+  // Remove existing landform layers safely.
+  landformLayers.forEach((layer) => {
+    if (map.getLayer(layer.id)) {
+      map.removeLayer(layer.id);
+    }
+  });
+
+  // Remove existing contour layer.
+  if (map.getLayer("contours")) {
+    map.removeLayer("contours");
   }
-  // remove existing source
-  if (map.getSource("contour-source")) {
-    map.removeSource("contour-source");
+
+  // Remove old sources safely.
+  if (map.getSource("landforms")) {
+    map.removeSource("landforms");
   }
-  // none selected
+
+  if (map.getSource("contours")) {
+    map.removeSource("contours");
+  }
+
+  // No contours or landforms selected.
   if (value === "none") {
     return;
   }
 
-  // choose DEM source URL
+  // Select DEM source.
   let demUrl;
-  let encoding;
+
   if (value === "mapterhorn") {
     demUrl = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp";
-  }
-  else if (value === "amazon") {
-    demUrl = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+  } else if (value === "amazon") {
+    demUrl =
+      "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+  } else {
+    console.error("Unknown contour source:", value);
+    return;
   }
 
-  // create NEW contour source
-  const demSource = new mlcontour.DemSource({
+  // Create DEM source.
+  const selectedDemSource = new mlcontour.DemSource({
     url: demUrl,
-    encoding: encoding||"terrarium",
-    maxzoom: 12,
+    encoding: "terrarium",
+    maxzoom: 14,
     worker: true,
     cacheSize: 100,
-    timeoutMs: 10000
+    timeoutMs: 10000,
   });
 
-  demSource.setupMaplibre(maplibregl);
+  selectedDemSource.setupMaplibre(maplibregl);
 
-  map.addSource("contour-source", {
+  // Add contour vector source.
+  map.addSource("contours", {
     type: "vector",
     tiles: [
-      demSource.contourProtocolUrl({
+      selectedDemSource.contourProtocolUrl({
         multiplier: 1,
         thresholds: {
           11: [contourint, contourint * 5],
           12: [contourint, contourint * 5],
           14: [contourint, contourint * 5],
-          15: [contourint, contourint * 5],
         },
         contourLayer: "contours",
         elevationKey: "ele",
@@ -509,23 +552,59 @@ function updateContours() {
         buffer: 1,
       }),
     ],
-    maxzoom: 15,
+    maxzoom: 14,
   });
 
-  // recreate contour layer
-  map.addLayer({
-    id: "contour-lines",
-    type: "line",
-    source: "contour-source",
-    "source-layer": "contours",
-    paint: {
-      "line-color": "rgba(0,0,0,0.5)",
-      "line-width": [
-        "match",
-        ["get", "level"],
-        1, 1,
-        0.5
-      ]
-    }
-  });
-};
+  // Add landform vector source.
+  const contourVersion = document.querySelector('input[name="contour-version"]:checked').value;
+  if (contourVersion === "experimental") {
+    map.addSource("landforms", {
+      type: "vector",
+      tiles: [
+        selectedDemSource.landformProtocolUrl({
+          features: [
+            "knolls",
+            "depressions",
+            "banks",
+            "gullies",
+            "walls",
+            "formLines",
+            "brokenGround",
+            "boulders",
+          ],
+        }),
+      ],
+      maxzoom: 14,
+      minzoom: 14,
+    });
+
+    // Register landform icons.
+    registerLandformIcons(map);
+
+    // Re-add all landform layers.
+    landformLayers.forEach((layer) => {
+      if (!map.getLayer(layer.id)) {
+        map.addLayer(layer);
+      }
+    });
+  }
+
+  // Recreate contour layer.
+  if (!map.getLayer("contours")) {
+    map.addLayer({
+      id: "contours",
+      type: "line",
+      source: "contours",
+      "source-layer": "contours",
+      paint: {
+        "line-color": "rgba(0,0,0,0.5)",
+        "line-width": [
+          "match",
+          ["get", "level"],
+          1, 1,
+          0.5,
+        ],
+      },
+    });
+  }
+}

@@ -1,0 +1,179 @@
+[
+  {
+    "id": "broken-ground",
+    "type": "fill",
+    "source": "landforms",
+    "source-layer": "landform_areas",
+    "paint": {
+      "fill-color": "#a77b50",
+      "fill-opacity": [
+        "match",
+        ["get", "kind"],
+        "very_broken_ground",
+        0.22,
+        0.1
+      ]
+    }
+  },
+  {
+    "id": "contours",
+    "type": "line",
+    "source": "contours",
+    "source-layer": "contours",
+    "layout": {
+      "line-join": "round"
+    },
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": [
+        "match",
+        ["get", "level"],
+        1,
+        1.1,
+        0.5
+      ]
+    }
+  },
+  {
+    "id": "form-lines",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_lines",
+    "filter": ["in", ["get", "kind"], ["literal", ["form_line"]]],
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": 0.5,
+      "line-dasharray": [8, 4]
+    }
+  },
+  {
+    "id": "walls",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_lines",
+    "filter": ["in", ["get", "kind"], ["literal", ["earth_wall"]]],
+    "layout": {
+      "line-cap": "round"
+    },
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": 1.6,
+      "line-dasharray": [0.1, 2.4]
+    }
+  },
+  {
+    "id": "walls-ruined",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_lines",
+    "filter": ["in", ["get", "kind"], ["literal", ["ruined_earth_wall"]]],
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": 1.2,
+      "line-dasharray": [3, 2]
+    }
+  },
+  {
+    "id": "gullies",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_lines",
+    "filter": ["in", ["get", "kind"], ["literal", ["erosion_gully", "small_erosion_gully"]]],
+    "layout": {
+      "line-cap": "round",
+      "line-join": "round"
+    },
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": [
+        "match",
+        ["get", "kind"],
+        "erosion_gully",
+        1.5,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "banks",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_lines",
+    "filter": ["in", ["get", "kind"], ["literal", ["bank", "cliff", "impassable_cliff"]]],
+    "layout": {
+      "line-cap": "round",
+      "line-join": "round"
+    },
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": [
+        "match",
+        ["get", "kind"],
+        "impassable_cliff",
+        3,
+        "cliff",
+        2,
+        1.5
+      ]
+    }
+  },
+  {
+    "id": "bank-ticks",
+    "type": "line",
+    "source": "landforms",
+    "source-layer": "landform_ticks",
+    "layout": {
+      "line-cap": "butt"
+    },
+    "paint": {
+      "line-color": "#a77b50",
+      "line-width": 1.5
+    }
+  },
+  {
+    "id": "knolls",
+    "type": "symbol",
+    "source": "landforms",
+    "source-layer": "landform_points",
+    "filter": ["in", ["get", "kind"], ["literal", ["knoll", "elongated_knoll"]]],
+    "layout": {
+      "icon-image": ["get", "kind"],
+      "icon-rotate": ["coalesce", ["get", "orient"], 0],
+      "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+      "icon-size": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        14,
+        0.5
+      ]
+    }
+  },
+  {
+    "id": "depressions",
+    "type": "symbol",
+    "source": "landforms",
+    "source-layer": "landform_points",
+    "filter": ["in", ["get", "kind"], ["literal", ["depression", "pit"]]],
+    "layout": {
+      "icon-image": ["get", "kind"],
+      "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true
+    }
+  },
+  {
+    "id": "boulders",
+    "type": "symbol",
+    "source": "landforms",
+    "source-layer": "landform_points",
+    "filter": ["in", ["get", "kind"], ["literal", ["boulder", "large_boulder"]]],
+    "layout": {
+      "icon-image": ["get", "kind"],
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true
+    }
+  }
+]

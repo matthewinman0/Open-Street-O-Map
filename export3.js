@@ -172,9 +172,6 @@ function calculatePGW (mapWidthPx, mapHeightPx) {
   let l2 = 0;
   let l3 = 0;
   let l4 = (minY - maxY) / mapHeightPx;  // Height of a pixel in meters (negative value)
-  
-  // 3. Set the origin coordinates (center of the top-left pixel)
-  // To be mathematically precise, offset by half a pixel size to hit the pixel center
   let l5 = minX + (l1 / 2);
   let l6 = maxY + (l4 / 2);
 
@@ -225,21 +222,16 @@ function createExportContainer(width, height) {
 
 async function createExportMap(bounds, outputWidth, outputHeight) {
   const mainMap = getMap();
-
   const EXPORT_ZOOM = 14;
-
   const [Nlat, Slat, Wlng, Elng] = bounds;
-
   // Calculate the CSS viewport size at zoom 14.
   const worldSize = 512 * Math.pow(2, EXPORT_ZOOM);
 
   function lngToPixel(lng) {
     return ((lng + 180) / 360) * worldSize;
   }
-
   function latToPixel(lat) {
     const latRad = lat * Math.PI / 180;
-
     return (
       (1 -
         Math.log(
@@ -252,17 +244,11 @@ async function createExportMap(bounds, outputWidth, outputHeight) {
 
   const westPixel = lngToPixel(Wlng);
   const eastPixel = lngToPixel(Elng);
-
   const northPixel = latToPixel(Nlat);
   const southPixel = latToPixel(Slat);
 
-  const cssWidth = Math.abs(
-    eastPixel - westPixel
-  );
-
-  const cssHeight = Math.abs(
-    southPixel - northPixel
-  );
+  const cssWidth = Math.abs(eastPixel - westPixel);
+  const cssHeight = Math.abs(southPixel - northPixel);
 
   console.log("Export viewport:", {
     cssWidth,
@@ -401,14 +387,11 @@ async function exportBbox(bounds) {
   //clean up
   exportMap.remove();
   window.exportMap = null;
-  const container =
-    document.getElementById(
-      "map-export-container"
-    );
+  const container = document.getElementById("map-export-container");
   if (container) {
     container.remove();
   }
-
+  
   //add back bbox and center
   console.log("Export complete.");
 }
