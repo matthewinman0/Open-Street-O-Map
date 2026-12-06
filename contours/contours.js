@@ -4,7 +4,8 @@ if (!response.ok) {
   throw new Error(`Failed to load landforms.json: ${response.status}`);
 }
 
-const landformLayers = await response.json();
+const landformData = await response.json();
+const landformLayers = landformData.layers;
 
 const BROWN = "#b4561e";
 const CONTOUR = "#c9793f";
@@ -164,7 +165,6 @@ const layers = landformLayers.map((layer) => {
     if (updated.paint["fill-color"] === "#a77b50") {
       updated.paint["fill-color"] = BROWN;
     }
-
     if (updated.paint["line-color"] === "#a77b50") {
       updated.paint["line-color"] = CONTOUR;
     }

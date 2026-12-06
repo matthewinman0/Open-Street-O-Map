@@ -1,529 +1,397 @@
+window.exportMap = null;
 let exportCenter = null;
+let exportBounds = null;
+let Nlat = null, Slat = null, Wlng = null, Elng = null;
+let scale = null;
+let DPI = null;
 
-const PAGE_SIZES = {
-  A4: { w: 11.69, h: 8.27 },
-  A3: { w: 16.54, h: 11.69 },
-  A2: { w: 23.4, h: 16.5 }
-};
-
-
-// HELPERS
-function getScale() {
-  return parseInt(document.getElementById("scale-select").value);
-}
-function getPageSize() {
-  return document.getElementById("page-size").value;
-}
-function getDPI() {
-  return parseInt(document.getElementById("dpi").value) || 600;
-}
 function getMap() {
   return window.map;
 }
 
+//lat/lng to meters and meters to lat/lng
+function latToMeters(input) {
+  return 6378137 * Math.log(Math.tan((Math.PI / 4) + (input * (Math.PI / 360))));
+}
+function lngToMeters(input) {
+  return 6378137 * input * Math.PI / 180;
+}
+function metersToLat(meters) {
+  return (360 / Math.PI) * Math.atan(Math.exp(meters / 6378137)) - 90;
+}
+function metersToLng(meters) {
+  return meters * 180 / (6378137 * Math.PI);
+}
 
-// WEB MERCATOR HELPERS
-const EARTH_RADIUS = 6378137;
-function lngLatToMeters(lng, lat) {
-
-  const x = EARTH_RADIUS * lng * Math.PI / 180;
-
-  const y =
-    EARTH_RADIUS *
-    Math.log(
-      Math.tan(
-        Math.PI / 4 +
-        lat * Math.PI / 360
-      )
-    );
-
-  return { x, y };
+//A4 paper sizes in meters
+function paperWidthToMilimeters(n) {
+  const getWidth = (n) => Math.round(Math.sqrt(1 / (Math.pow(2, n) * Math.sqrt(2))) * 1000);
+  return getWidth(n);
+}
+function paperLengthToMilimeters(n) {
+  const getLength = (n) => Math.round(Math.sqrt(Math.sqrt(2) / Math.pow(2, n)) * 1000);
+  return getLength(n);
 }
 
 
-function metersToLngLat(x, y) {
-  const lng = x / EARTH_RADIUS * 180 / Math.PI;
-  const lat =
-    (2 * Math.atan(Math.exp(y / EARTH_RADIUS))
-      - Math.PI / 2)
-      * 180 / Math.PI;
+function calculateExportBounds(center, width, height) {
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  //convert center lat/lng to meters
+  const centerNorthing = latToMeters(center.lat);
+  const centerEasting = lngToMeters(center.lng);
+  console.log({ northingM: centerNorthing, eastingM: centerEasting });
 
-  return {
-    lng,
-    lat
-  };
+  const mercatorScale = 1 / Math.cos(center.lat * Math.PI / 180);
+
+  //calculate bounds in lat/lng
+  Nlat = metersToLat(centerNorthing + halfHeight * mercatorScale);
+  Slat = metersToLat(centerNorthing - halfHeight * mercatorScale);
+  Wlng = metersToLng(centerEasting - halfWidth * mercatorScale);
+  Elng = metersToLng(centerEasting + halfWidth * mercatorScale);
+
+  const boundCoordinates = [Nlat, Slat, Wlng, Elng]
+  return boundCoordinates;
 }
 
-
-// ============================
-// PREVIEW
-// ============================
-
-let previewBoxId = "export-preview-box";
-
-
-function calculateExportBounds() {
-  const scale = getScale();
-  const page = PAGE_SIZES[getPageSize()]; 
-
-  const widthMeters =
-    scale *
-    page.w *
-    0.0254;
-
-  const heightMeters =
-    scale *
-    page.h *
-    0.0254;
-
-  const centre = lngLatToMeters(
-    exportCenter.lng,
-    exportCenter.lat
-  );
-
-
-  const sw = metersToLngLat(
-    centre.x - widthMeters / 2,
-    centre.y - heightMeters / 2
-  );
-
-  const ne = metersToLngLat(
-    centre.x + widthMeters / 2,
-    centre.y + heightMeters / 2
-  );
-
-
-  return new maplibregl.LngLatBounds(
-    [sw.lng, sw.lat],
-    [ne.lng, ne.lat]
-  );
-}
-
-
-
-function updatePreview() {
-
-  const map = getMap();
-
-  if (!map || !exportCenter)
-    return;
-
-
-  const bounds = calculateExportBounds();
-
-  const sw = bounds.getSouthWest();
-  const ne = bounds.getNorthEast();
-
-
+function boundsToGeoJson(Nlat, Slat, Wlng, Elng){
+  //points to maplibre usable geojson
   const geojson = {
-    type:"Feature",
-    geometry:{
-      type:"Polygon",
-      coordinates:[[
-        [sw.lng,sw.lat],
-        [sw.lng,ne.lat],
-        [ne.lng,ne.lat],
-        [ne.lng,sw.lat],
-        [sw.lng,sw.lat]
-      ]]
+    type: "Feature",
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [Wlng, Slat],
+          [Wlng, Nlat],
+          [Elng, Nlat],
+          [Elng, Slat],
+          [Wlng, Slat]
+        ]
+      ]
     }
   };
+  return geojson;
+}
 
-
-  if(map.getSource(previewBoxId)){
-
-    map
-    .getSource(previewBoxId)
-    .setData(geojson);
-
+function drawBBox() {
+  const map = getMap();
+  if (document.getElementById("landscape").checked) {
+    exportBounds = calculateExportBounds(exportCenter, document.getElementById("scale-select").value * paperLengthToMilimeters(document.getElementById("page-size").value)/ 1000, document.getElementById("scale-select").value * paperWidthToMilimeters(document.getElementById("page-size").value)/ 1000);
+  } else {
+    exportBounds = calculateExportBounds(exportCenter, document.getElementById("scale-select").value * paperWidthToMilimeters(document.getElementById("page-size").value)/ 1000, document.getElementById("scale-select").value * paperLengthToMilimeters(document.getElementById("page-size").value)/ 1000);
+  }
+  if (map.getSource("export-bbox") || map.getSource("export-center")) {
+    map.removeLayer("export-bbox");
+    map.removeSource("export-bbox");
+    map.removeLayer("export-center");
+    map.removeSource("export-center");
+  }
+  if (!exportBounds) {
+    console.error("Export bounds not set.");
     return;
   }
-
-
-  map.addSource(previewBoxId,{
-    type:"geojson",
-    data:geojson
+  map.addSource("export-center", {
+    type: "geojson",
+    data: {
+      type: "Feature",
+      geometry: {
+        type: "Point",
+        coordinates: [exportCenter.lng, exportCenter.lat]
+      }
+    }
+  });
+  map.addSource("export-bbox", {
+    type: "geojson",
+    data: boundsToGeoJson(exportBounds[0], exportBounds[1], exportBounds[2], exportBounds[3])
   });
 
-
   map.addLayer({
-    id:previewBoxId,
-    type:"line",
-    source:previewBoxId,
-    paint:{
-      "line-color":"#ff0000",
-      "line-width":2
+    id: "export-center",
+    type: "circle",
+    source: "export-center",
+    paint: {
+      "circle-radius": 3,
+      "circle-color": "#ff0000"
+    }
+  });
+  map.addLayer({
+    id: "export-bbox",
+    type: "line",
+    source: "export-bbox",
+    paint: {
+      "line-color": "#ff0000",
+      "line-width": 2
     }
   });
 }
 
+// Event listeners for scale and page size changes
+document.getElementById("scale-select").onchange = drawBBox;
+document.getElementById("page-size").onchange = drawBBox;
+document.getElementById("landscape").onchange = drawBBox;
+document.getElementById("portrait").onchange = drawBBox;
+
+// Select Area for Export
+document.getElementById("export-select-btn").onclick = () => {
+  const map = getMap();
+  map.getCanvas().style.cursor = "crosshair";
+  //cancel map select
+  document.getElementById("export-select-btn").addEventListener("keydown", function (event) {
+    if (event.code === "Escape") {
+      map.getCanvas().style.cursor = "";
+      return;
+    }
+  });
+  //select map center
+  map.once("click", (e) => {
+    exportCenter = e.lngLat;
+    map.getCanvas().style.cursor = ""; //Set cursor back to default 
+    drawBBox();
+  });
+};
+
+// Export Button click event
+document.getElementById("export-btn").onclick = async () => {
+  console.log("export recieved", exportBounds);
+  await exportBbox(exportBounds);
+}
 
 
-// ============================
-// SELECT CENTRE
-// ============================
 
 
-document
-.getElementById("export-select-btn")
-.onclick = () => {
+function calculatePGW (mapWidthPx, mapHeightPx) {
+  // 1. Convert bounding box edges from degrees to Web Mercator meters
+  const minX = lngToMeters(exportBounds[2]);
+  const maxX = lngToMeters(exportBounds[3]);
+  const minY = latToMeters(exportBounds[1]);
+  const maxY = latToMeters(exportBounds[0]);
 
-  const map=getMap();
+  // 2. Calculate pixel size strictly in meters
+  let l1 = (maxX - minX) / mapWidthPx;  // Width of a pixel in meters
+  let l2 = 0;
+  let l3 = 0;
+  let l4 = (minY - maxY) / mapHeightPx;  // Height of a pixel in meters (negative value)
+  let l5 = minX + (l1 / 2);
+  let l6 = maxY + (l4 / 2);
 
-  map.getCanvas().style.cursor="crosshair";
+  const pgwContent = `${l1}\n${l2}\n${l3}\n${l4}\n${l5}\n${l6}`;
+  console.log("PGW content:", pgwContent);
+  return pgwContent;
+}
 
 
-  map.once("click",(e)=>{
 
-    exportCenter=e.lngLat;
+function downloadPGW(pgwContent) {
+  const blob = new Blob([pgwContent], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const downloadLink = document.createElement("a");
+  downloadLink.href = url;
+  downloadLink.download = "export.pgw";
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  document.body.removeChild(downloadLink);
+}
 
-    map.getCanvas().style.cursor="";
 
-    drawCenter();
 
-    updatePreview();
 
+
+
+function createExportContainer(width, height) {
+  const existing = document.getElementById("map-export-container");
+
+  if (existing) {
+    existing.remove();
+  }
+  const container = document.createElement("div");
+
+  container.id = "map-export-container";
+  container.style.position = "fixed";
+  container.style.left = "-100000px";
+  container.style.top = "0";
+  container.style.width = `${width}px`;
+  container.style.height = `${height}px`;
+  container.style.visibility = "hidden";
+  container.style.pointerEvents = "none";
+
+  document.body.appendChild(container);
+
+  return container;
+}
+
+async function createExportMap(bounds, outputWidth, outputHeight) {
+  const mainMap = getMap();
+  const EXPORT_ZOOM = 14;
+  const [Nlat, Slat, Wlng, Elng] = bounds;
+  // Calculate the CSS viewport size at zoom 14.
+  const worldSize = 512 * Math.pow(2, EXPORT_ZOOM);
+
+  function lngToPixel(lng) {
+    return ((lng + 180) / 360) * worldSize;
+  }
+  function latToPixel(lat) {
+    const latRad = lat * Math.PI / 180;
+    return (
+      (1 -
+        Math.log(
+          Math.tan(latRad) +
+          1 / Math.cos(latRad)
+        ) / Math.PI
+      ) / 2
+    ) * worldSize;
+  }
+
+  const westPixel = lngToPixel(Wlng);
+  const eastPixel = lngToPixel(Elng);
+  const northPixel = latToPixel(Nlat);
+  const southPixel = latToPixel(Slat);
+
+  const cssWidth = Math.abs(eastPixel - westPixel);
+  const cssHeight = Math.abs(southPixel - northPixel);
+
+  console.log("Export viewport:", {
+    cssWidth,
+    cssHeight,
+    outputWidth,
+    outputHeight,
+    zoom: EXPORT_ZOOM
   });
 
-};
+  const container = createExportContainer(
+    Math.ceil(cssWidth),
+    Math.ceil(cssHeight)
+  );
 
+  const pixelRatio = Math.max(
+    outputWidth / cssWidth,
+    outputHeight / cssHeight
+  );
 
-document
-.getElementById("scale-select")
-.onchange=updatePreview;
+  console.log("Export pixel ratio:", pixelRatio);
 
+  // Create MapLibre export map.
+  window.exportMap = new maplibregl.Map({
+    container: container,
+    style: mainMap.getStyle(),
+    interactive: false,
+    preserveDrawingBuffer: true,
+    attributionControl: false,
+    center: exportCenter,
+    zoom: EXPORT_ZOOM,
+    bearing: 0,
+    pitch: 0,
+    pixelRatio: pixelRatio
+  });
 
-document
-.getElementById("page-size")
-.onchange=updatePreview;
+  const exportMap = window.exportMap;
 
+  // Wait for style to load first
+  await new Promise((resolve) => {
+    if (exportMap.isStyleLoaded()) {
+      resolve();
+    } else {
+      exportMap.once("style.load", resolve);
+    }
+  });
 
+  //hide red bounds
+  exportMap.setLayoutProperty("export-center", "visibility", "none");
+  exportMap.setLayoutProperty("export-bbox", "visibility", "none");
 
-// ============================
-// EXPORT
-// ============================
+  // Load custom pattern images
+  const patternImg = await exportMap.loadImage("./patterns/dot.png");
+  const marshImg = await exportMap.loadImage("./patterns/marsh.png");
+  const greenDotImg = await exportMap.loadImage("./patterns/greenDot.png");
 
+  exportMap.addImage("dot", patternImg.data);
+  exportMap.addImage("marsh", marshImg.data);
+  exportMap.addImage("greenDot", greenDotImg.data);
 
-document
-.getElementById("export-btn")
-.onclick = async ()=>{
+  // Force MapLibre to recognise the container size.
+  exportMap.resize();
 
+  // Wait until everything has rendered.
+  await new Promise((resolve) => {
+    if (exportMap.loaded() && exportMap.areTilesLoaded()) {     
+      requestAnimationFrame(() => {
+        requestAnimationFrame(resolve);
+      });
+    } else {
+      exportMap.once("idle", () => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(resolve);
+        });
+      });
+    }
+  });
 
-const map=getMap();
+  console.log("Actual MapLibre canvas:", {
+    width: exportMap.getCanvas().width,
+    height: exportMap.getCanvas().height
+  });
 
-
-if(!exportCenter){
-
-alert("Select a centre first");
-return;
-
+  return exportMap;
 }
 
 
-const scale=getScale();
-const dpi=getDPI();
-
-const page=PAGE_SIZES[getPageSize()];
-
-
-// final pixels
-
-const pxWidth =
-Math.round(page.w*dpi);
-
-const pxHeight =
-Math.round(page.h*dpi);
-
-
-
-const bounds =
-calculateExportBounds();
-
-
-
-const container=document.createElement("div");
-
-container.style.position="absolute";
-container.style.left="-99999px";
-container.style.top="0";
-
-
-// CSS size
-container.style.width=pxWidth+"px";
-container.style.height=pxHeight+"px";
-
-
-document.body.appendChild(container);
-
-
-
-if(map.getLayer("export-center"))
-map.setLayoutProperty(
-"export-center",
-"visibility",
-"none"
-);
-
-
-
-const exportMap=new maplibregl.Map({
-
-container,
-
-style:map.getStyle(),
-
-bounds,
-
-interactive:false,
-
-preserveDrawingBuffer:true,
-
-pixelRatio:1
-
-});
-
-
-
-// restore patterns
-
-exportMap.on(
-"style.load",
-async()=>{
-
-
-const patterns=[
-"dot",
-"marsh",
-"greenDot"
-];
-
-
-for(const p of patterns){
-
-if(!exportMap.hasImage(p)){
-
-try{
-
-const img=
-await exportMap.loadImage(
-`./patterns/${p}.png`
-);
-
-exportMap.addImage(
-p,
-img.data
-);
-
-}catch(e){
-
-console.warn(
-"Pattern missing:",
-p
-);
-
-}
-
-}
-
-}
-
-
-});
-
-
-
-await new Promise(r=>
-exportMap.once("idle",r)
-);
-
-
-await new Promise(r=>
-requestAnimationFrame(r)
-);
-
-
-
-// ============================
-// IMAGE
-// ============================
-
-
-const canvas =
-exportMap.getCanvas();
-
-
-const image =
-canvas.toDataURL(
-"image/png"
-);
-
-
-
-// ============================
-// WORLD FILE
-// ============================
-
-
-const nw =
-exportMap.unproject(
-[0,0]
-);
-
-
-const ne =
-exportMap.unproject(
-[pxWidth,0]
-);
-
-
-const sw =
-exportMap.unproject(
-[0,pxHeight]
-);
-
-
-// degrees per pixel
-
-const pixelSizeX =
-(ne.lng-nw.lng)/pxWidth;
-
-
-const pixelSizeY =
-(nw.lat-sw.lat)/pxHeight;
-
-
-
-const upperLeftX =
-nw.lng +
-pixelSizeX/2;
-
-
-const upperLeftY =
-nw.lat -
-pixelSizeY/2;
-
-
-
-const pgw =
-`${pixelSizeX}
-0
-0
-${-pixelSizeY}
-${upperLeftX}
-${upperLeftY}`;
-
-
-
-// cleanup
-
-exportMap.remove();
-
-container.remove();
-
-
-
-const filename =
-`map-${scale}-${getPageSize()}-${dpi}dpi`;
-
-
-
-// PNG
-
-const png =
-document.createElement("a");
-
-png.href=image;
-png.download=filename+".png";
-png.click();
-
-
-
-// PGW
-
-const blob =
-new Blob(
-[pgw],
-{type:"text/plain"}
-);
-
-
-const url =
-URL.createObjectURL(blob);
-
-
-const world =
-document.createElement("a");
-
-world.href=url;
-world.download=filename+".pgw";
-world.click();
-
-
-URL.revokeObjectURL(url);
-
-
-
-if(map.getLayer("export-center"))
-map.setLayoutProperty(
-"export-center",
-"visibility",
-"visible"
-);
-
-
-};
-
-
-
-// ============================
-// CENTRE MARKER
-// ============================
-
-
-function drawCenter(){
-
-const map=getMap();
-
-if(!map||!exportCenter)
-return;
-
-
-if(map.getSource("export-center")){
-
-map.removeLayer("export-center");
-
-map.removeSource("export-center");
-
-}
-
-
-
-map.addSource(
-"export-center",
-{
-type:"geojson",
-data:{
-type:"Feature",
-geometry:{
-type:"Point",
-coordinates:[
-exportCenter.lng,
-exportCenter.lat
-]
-}
-}
-}
-);
-
-
-
-map.addLayer({
-id:"export-center",
-type:"circle",
-source:"export-center",
-paint:{
-"circle-radius":4,
-"circle-color":"#ff0000"
-}
-});
+async function exportBbox(bounds) {
+  const DPI = parseFloat(document.getElementById("dpi").value);
+  if (!Number.isFinite(DPI) || DPI <= 0) {
+    console.error("Invalid DPI:", DPI);
+    return;
+  }
+  const paperWidthMM = paperWidthToMilimeters(document.getElementById("page-size").value);
+  const paperHeightMM = paperLengthToMilimeters(document.getElementById("page-size").value);
+
+  const outputWidth = Math.round((paperWidthMM / 25.4) * DPI);
+  const outputHeight = Math.round((paperHeightMM / 25.4) * DPI);
+
+  console.log("Export settings:", {
+    DPI,
+    paperWidthMM,
+    paperHeightMM,
+    outputWidth,
+    outputHeight
+  });
+
+  // Create MapLibre map at the required resolution.
+  const exportMap = await createExportMap(
+    bounds,
+    outputWidth,
+    outputHeight
+  );
+
+  // Get the actual MapLibre WebGL canvas.
+  const canvas = exportMap.getCanvas();
+
+  console.log("Final rendered canvas:", {
+    width: canvas.width,
+    height: canvas.height,
+    expectedWidth: outputWidth,
+    expectedHeight: outputHeight
+  });
+
+  downloadPGW(calculatePGW(canvas.width, canvas.height));
+
+  // Export directly from MapLibre's high-resolution canvas.
+  const imgUrl = canvas.toDataURL("image/png");
+  const downloadLink = document.createElement("a");
+
+  downloadLink.href = imgUrl;
+  downloadLink.download =`map-export-${DPI}dpi.png`;
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  document.body.removeChild(downloadLink);
+
+  //clean up
+  exportMap.remove();
+  window.exportMap = null;
+  const container = document.getElementById("map-export-container");
+  if (container) {
+    container.remove();
+  }
+  
+  //add back bbox and center
+  console.log("Export complete.");
 }

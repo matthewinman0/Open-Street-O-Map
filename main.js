@@ -2,10 +2,8 @@ import landformLayers, {GROUPS, ICONS, registerLandformIcons, kind, colorByKind,
 
 
 window.map = null;
-let is3D = false;
 let mapStyle = "Forest"; // default map style
-let mapInitialized = false;
-let contourint = 2.5;
+let terrainControl = null;
 const MAP_STATE_KEY = "osomap-map-state";
 
 const colormap = {
@@ -33,16 +31,39 @@ const tileUrl =
 
 console.log(tileUrl);
 
-//contour definitions
-var demSource = new mlcontour.DemSource({
-  url: "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
-  encoding: "terrarium", // "mapbox" or "terrarium" default="terrarium"
-  maxzoom: 15,
-  worker: true, // offload isoline computation to a web worker to reduce jank
-  cacheSize: 100, // number of most-recent tiles to cache
-  timeoutMs: 10_000, // timeout on fetch requests
-});
-demSource.setupMaplibre(maplibregl);
+const contourDemConfigs = {
+  mapterhorn: {
+    url: "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+    maxzoom: 15,
+  },
+  amazon: {
+    url: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+    maxzoom: 14,
+  },
+};
+const contourDemSources = new Map();
+
+function getContourDemSource(type) {
+  const config = contourDemConfigs[type];
+  if (!config) {
+    throw new Error(`Unknown contour source: ${type}`);
+  }
+
+  if (!contourDemSources.has(type)) {
+    const source = new mlcontour.DemSource({
+      url: config.url,
+      encoding: "terrarium",
+      maxzoom: config.maxzoom,
+      worker: true,
+      cacheSize: 100,
+      timeoutMs: 10_000,
+    });
+    source.setupMaplibre(maplibregl);
+    contourDemSources.set(type, source);
+  }
+
+  return contourDemSources.get(type);
+}
 
 //  Style Loader - fetches and merges style layers
 async function loadStyle() {
@@ -50,6 +71,16 @@ async function loadStyle() {
   base = await (await fetch("./style/base.json")).json();
   land = await (await fetch("./style/land.json")).json();
   water = await (await fetch("./style/water.json")).json();
+  const contourType = document.getElementById("contour-type").value;
+  const contourInterval = Number(document.getElementById("contour-int").value);
+  const contourVersion = document.querySelector(
+    'input[name="contour-version"]:checked'
+  ).value;
+
+  if (!Number.isFinite(contourInterval) || contourInterval <= 0) {
+    throw new Error("Contour interval must be a positive number");
+  }
+
   if (mapStyle === "Forest") {
     paths = await (await fetch("./style/forest/paths.json")).json();
     roads = await (await fetch("./style/forest/roads.json")).json();
@@ -59,22 +90,129 @@ async function loadStyle() {
     roads = await (await fetch("./style/sprint/roads.json")).json();
     buildings = await (await fetch("./style/sprint/buildings.json")).json();
   }
+
+  let activeLandformLayers = [];
+  if (contourType !== "none") {
+    const demSource = getContourDemSource(contourType);
+    base.sources.contours = {
+      type: "vector",
+      tiles: [
+        demSource.contourProtocolUrl({
+          multiplier: 1,
+          thresholds: {
+            11: [contourInterval, contourInterval * 5],
+            12: [contourInterval, contourInterval * 5],
+            14: [contourInterval, contourInterval * 5],
+            15: [contourInterval, contourInterval * 5],
+          },
+          contourLayer: "contours",
+          elevationKey: "ele",
+          levelKey: "level",
+          extent: 16256,
+          buffer: 1,
+        }),
+      ],
+      maxzoom: contourDemConfigs[contourType].maxzoom,
+    };
+
+    if (contourVersion === "experimental") {
+      base.sources.landforms = {
+        type: "vector",
+        tiles: [
+          demSource.landformProtocolUrl({
+            features: [
+              "knolls",
+              "depressions",
+              "banks",
+              "gullies",
+              "walls",
+              "formLines",
+              "brokenGround",
+              "boulders",
+            ],
+          }),
+        ],
+        maxzoom: 15,
+        minzoom: 14,
+      };
+      activeLandformLayers = landformLayers;
+    } else {
+      activeLandformLayers = landformLayers.filter(
+        (layer) => layer.id === "contours"
+      );
+    }
+  }
+
+  const buildingsEnabled = document.getElementById("3d-buildings-toggle").checked;
+  const buildingLayers = buildings.layers.map((layer) => {
+    if (layer.id !== "buildings-2d" && layer.id !== "buildings-3d") {
+      return layer;
+    }
+
+    return {
+      ...layer,
+      layout: {
+        ...layer.layout,
+        visibility:
+          layer.id === "buildings-3d"
+            ? buildingsEnabled
+              ? "visible"
+              : "none"
+            : buildingsEnabled
+              ? "none"
+              : "visible",
+      },
+    };
+  });
+
+  const placenamesLayer = {
+    id: "Placenames",
+    type: "symbol",
+    source: "osm",
+    "source-layer": "place",
+    layout: {
+      "text-field": ["get", "name"],
+      "text-font": ["Noto Sans Regular"],
+      "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 12, 16],
+      visibility: document.getElementById("placenames").checked
+        ? "visible"
+        : "none",
+    },
+    paint: {
+      "text-color": "#222222",
+      "text-halo-color": "#ffffff",
+      "text-halo-width": 2,
+      "text-halo-blur": 1,
+      "text-opacity": 1,
+    },
+  };
+
   base.layers = [
     ...base.layers,
-    ...land.layers,
+    ...land.layers.filter((layer) => layer.id !== "hillshade"),
+    ...activeLandformLayers,
     ...water.layers,
     ...paths.layers,
     ...roads.layers,
-    ...buildings.layers,
-  ];  
+    ...buildingLayers,
+    placenamesLayer,
+  ];
 
   return base;
 }
 
-document.getElementById("style-select").onchange = async (e) => {
-  mapStyle = e.target.value;
+let styleUpdateId = 0;
+async function updateStyle() {
+  const updateId = ++styleUpdateId;
   const newStyle = await loadStyle();
-  map.setStyle(newStyle, { diff: false });
+  if (map && updateId === styleUpdateId) {
+    map.setStyle(newStyle, { diff: false });
+  }
+}
+
+document.getElementById("style-select").onchange = (e) => {
+  mapStyle = e.target.value;
+  updateStyle();
 };
 
 //  Location 
@@ -160,33 +298,7 @@ function loadMapState() {
 }
 
 
-//  2D/3D Buildings & hillshade
-document.getElementById("3d-buildings-toggle").addEventListener("change", (e) => {
-  const buildingsEnabled = e.target.checked;
-
-  map.setLayoutProperty(
-    "buildings-2d",
-    "visibility",
-    buildingsEnabled ? "none" : "visible"
-  );
-
-  map.setLayoutProperty(
-    "buildings-3d",
-    "visibility",
-    buildingsEnabled ? "visible" : "none"
-  );
-});
-
-// Terrain exaggeration control
-document.getElementById("terrain-exaggeration").onchange = (e) => {
-  const value = parseFloat(e.target.value);
-  const terrain = map.getTerrain();
-  map.setTerrain({
-    source: "3d terrain",
-    exaggeration: value
-  });
-};
-
+document.getElementById("3d-buildings-toggle").addEventListener("change", updateStyle);
 
 // Map Initialization
 window.mapReady = loadStyle().then(style => {
@@ -205,170 +317,63 @@ window.mapReady = loadStyle().then(style => {
   window.osomMap = map;
 
   map.on("style.load", async () => {
-  const patternImg = await map.loadImage("./patterns/dot.png");
-  const marshImg = await map.loadImage("./patterns/marsh.png");
-  const greenDotImg = await map.loadImage("./patterns/greenDot.png") 
-  map.addImage("dot", patternImg.data);
-  map.addImage("marsh", marshImg.data);
-  map.addImage("greenDot", greenDotImg.data);
+    const [patternImg, marshImg, greenDotImg] = await Promise.all([
+      map.loadImage("./patterns/dot.png"),
+      map.loadImage("./patterns/marsh.png"),
+      map.loadImage("./patterns/greenDot.png"),
+    ]);
+    if (!map.hasImage("dot")) map.addImage("dot", patternImg.data);
+    if (!map.hasImage("marsh")) map.addImage("marsh", marshImg.data);
+    if (!map.hasImage("greenDot")) map.addImage("greenDot", greenDotImg.data);
+    if (
+      document.querySelector('input[name="contour-version"]:checked').value ===
+      "experimental"
+    ) {
+      registerLandformIcons(map);
+    }
 
     if (!map.__initialized) {
       map.addControl(new maplibregl.NavigationControl());
       map.addControl(geolocate);
-      map.addControl(new maplibregl.ScaleControl({maxWidth: 200, unit: "metric"}),"bottom-left");
       map.addControl(
-        new maplibregl.TerrainControl({
-          source: "3d terrain",
-        exaggeration: parseFloat(document.getElementById("terrain-exaggeration").value)
-        })
+        new maplibregl.ScaleControl({ maxWidth: 200, unit: "metric" }),
+        "bottom-left"
       );
-      map.addLayer({
-        id: "sand",
-        type: "fill",
-        source: "osm",
-        "source-layer": "landcover",
-        filter: ["in", "subclass", "sand", "farmland"],
-        paint: {
-          "fill-pattern": "dot",
-          "fill-opacity": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          10, 0.1,
-          13, 0.3,
-          14, 0.8
-          ]
-        }
+      terrainControl = new maplibregl.TerrainControl({
+        source: "3d terrain",
+        exaggeration: document.getElementById("terrain-exaggeration").valueAsNumber,
       });
-      map.addLayer({
-        id: "marsh",
-        type: "fill",
-        source: "osm",
-        "source-layer": "landcover",
-        filter: ["in", "subclass", "swamp", "marsh", "mangrove", "bog", "wetland", "reedbed", "wet_meadow"],
-        paint: {
-          "fill-pattern": "marsh",
-          "fill-opacity": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          10, 0.1,
-          13, 0.3,
-          14, 0.8
-          ]
-        }
-      });
-      map.addLayer({
-        id: "orchard",
-        type: "fill",
-        source: "osm", 
-        "source-layer": "landcover",
-        filter: ["in", "subclass", "orchard"],
-        paint: {
-          "fill-pattern": "greenDot",
-          "fill-opacity": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          10, 0.1,
-          13, 0.3,
-          14, 0.8
-          ]
-        }
-      });
-    map.__initialized = true;
-    }
+      map.addControl(terrainControl);
+      map.__initialized = true;
 
-    if (!map.getSource("contours")) {
-      map.addSource("contours", {
-        type: "vector",
-        tiles: [
-          demSource.contourProtocolUrl({
-            multiplier: 1,
-            thresholds: {
-              11: [contourint, contourint * 5],
-              12: [contourint, contourint * 5], 
-              14: [contourint, contourint * 5],
-              15: [contourint, contourint * 5],
-            },
-            contourLayer: "contours",
-            elevationKey: "ele",
-            levelKey: "level",
-            extent: 16256,
-            buffer: 1,
-          }),
-        ],
-        maxzoom: 15,
+      map.on("idle", saveMapState);
+      map.on("moveend", () => {
+        const center = map.getCenter();
+        const zoom = map.getZoom();
+        window.history.replaceState(
+          null,
+          "",
+          `#${zoom.toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}`
+        );
+        saveMapState();
+      });
+      window.addEventListener("hashchange", () => {
+        const parts = location.hash.substring(1).split("/");
+        if (parts.length !== 3) return;
+        const zoom = parseFloat(parts[0]);
+        const lat = parseFloat(parts[1]);
+        const lng = parseFloat(parts[2]);
+        if (isNaN(zoom) || isNaN(lat) || isNaN(lng)) return;
+        map.flyTo({
+          center: [lng, lat],
+          zoom,
+          bearing: 0,
+          pitch: map.getPitch(),
+          essential: true,
+        });
       });
     }
 
-    if (!map.getSource("landforms")) {
-      map.addSource("landforms", {
-        type: "vector",
-        tiles: [
-          demSource.landformProtocolUrl({
-            features: [
-              "knolls",
-              "depressions",
-              "banks",
-              "gullies",
-              "walls",
-              "formLines",
-              "brokenGround",
-              "boulders",
-            ],
-            // make the thresholds stricter or looser here, for example:
-            // thresholds: { knollMinHeight: 0.5, steepSlope: 45 },
-          }),
-        ],
-        maxzoom: 15,
-        minzoom: 14
-      });
-    }
-    registerLandformIcons(map);
-
-    if (map.getLayer("hillshade")) {
-      map.removeLayer("hillshade");
-    }
-    if (!map.getSource("dem")) {
-      map.addSource("dem", {
-        type: "raster-dem",
-        tiles: ["https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"],
-        minzoom: 0,
-        maxzoom: 15,
-        tileSize: 256,
-        encoding: "terrarium",
-      });
-    }
-
-    landformLayers.forEach(layer => {
-      map.addLayer(layer);
-    });
-
-    map.addLayer({
-      id: "Placenames",
-      type: "symbol",
-      source: "osm",
-      "source-layer": "place",
-      layout: {
-        "text-field": ["get", "name"],
-        "text-font": ["Noto Sans Regular"],
-        "text-size": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          6, 10,
-          12, 16
-        ]
-      },
-      paint: {
-        "text-color": "#222222",
-        "text-halo-color": "#ffffff",
-        "text-halo-width": 2 ,
-        "text-halo-blur": 1,
-        "text-opacity": 1
-      }
-    });
     if (savedState.terrain) {
       map.setTerrain({
         source: "3d terrain",
@@ -379,41 +384,6 @@ window.mapReady = loadStyle().then(style => {
     } else {
       map.setTerrain(null);
     }
-    
-    // HUD
-    map.on("idle", saveMapState);
-
-    map.on("moveend", () => {
-        const center = map.getCenter();
-        const zoom = map.getZoom();
-        // Update URL
-        window.history.replaceState(
-            null,
-            "",
-            `#${zoom.toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}`
-        );
-        // Also save locally
-        saveMapState();
-    });
-    window.addEventListener("hashchange", () => {
-      const parts = location.hash.substring(1).split("/");
-      if (parts.length !== 3) return;
-      const zoom = parseFloat(parts[0]);
-      const lat = parseFloat(parts[1]);
-      const lng = parseFloat(parts[2]);
-      if (
-          isNaN(zoom) ||
-          isNaN(lat) ||
-          isNaN(lng)
-      ) return;
-      map.flyTo({
-          center: [lng, lat],
-          zoom: zoom,
-          bearing: 0,
-          pitch: map.getPitch(),
-          essential: true
-      });
-    });
   });
 });
 
@@ -449,162 +419,31 @@ document.getElementById("export-settings-btn").onclick = () => {
 
 // Terrain exaggeration control
 document.getElementById("terrain-exaggeration").addEventListener("change", (e) => {
-  const value = parseFloat(e.target.value);
-  const terrain = map.getTerrain();
-  map.setTerrain({
-    source: "3d terrain",
-    exaggeration: value
-  });
+  const input = e.currentTarget;
+  const value = input.valueAsNumber;
+  if (!Number.isFinite(value)) {
+    input.reportValidity();
+    return;
+  }
+
+  if (terrainControl) {
+    terrainControl.options = {
+      ...terrainControl.options,
+      exaggeration: value,
+    };
+  }
+
+  if (map && map.getTerrain()) {
+    map.setTerrain({
+      source: "3d terrain",
+      exaggeration: value,
+    });
+  }
 });
 
-document.getElementById("placenames").onchange = (e) => {
-  const namesEnabled = e.target.checked;
-  map.setLayoutProperty(
-    "Placenames",
-    "visibility",
-    namesEnabled ? "visible" : "none"
-  );
-};
-
-//instances in which contours need updates
-document.getElementById("contour-int").onchange = (e) => {
-  updateContours();
-}
-document.getElementById("contour-type").onchange = (e) => {
-  updateContours();
-}
+document.getElementById("placenames").addEventListener("change", updateStyle);
+document.getElementById("contour-int").addEventListener("change", updateStyle);
+document.getElementById("contour-type").addEventListener("change", updateStyle);
 document.querySelectorAll('input[name="contour-version"]').forEach((radio) => {
-  radio.addEventListener("change", updateContours);
+  radio.addEventListener("change", updateStyle);
 });
-
-function updateContours() {
-  const contourType = document.getElementById("contour-type");
-  const contourInt = document.getElementById("contour-int");
-  const value = contourType.value;
-  contourint = parseFloat(contourInt.value);
-
-  // Remove existing landform layers safely.
-  landformLayers.forEach((layer) => {
-    if (map.getLayer(layer.id)) {
-      map.removeLayer(layer.id);
-    }
-  });
-
-  // Remove existing contour layer.
-  if (map.getLayer("contours")) {
-    map.removeLayer("contours");
-  }
-
-  // Remove old sources safely.
-  if (map.getSource("landforms")) {
-    map.removeSource("landforms");
-  }
-
-  if (map.getSource("contours")) {
-    map.removeSource("contours");
-  }
-
-  // No contours or landforms selected.
-  if (value === "none") {
-    return;
-  }
-
-  // Select DEM source.
-  let demUrl;
-
-  if (value === "mapterhorn") {
-    demUrl = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp";
-  } else if (value === "amazon") {
-    demUrl =
-      "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-  } else {
-    console.error("Unknown contour source:", value);
-    return;
-  }
-
-  // Create DEM source.
-  const selectedDemSource = new mlcontour.DemSource({
-    url: demUrl,
-    encoding: "terrarium",
-    maxzoom: 14,
-    worker: true,
-    cacheSize: 100,
-    timeoutMs: 10000,
-  });
-
-  selectedDemSource.setupMaplibre(maplibregl);
-
-  // Add contour vector source.
-  map.addSource("contours", {
-    type: "vector",
-    tiles: [
-      selectedDemSource.contourProtocolUrl({
-        multiplier: 1,
-        thresholds: {
-          11: [contourint, contourint * 5],
-          12: [contourint, contourint * 5],
-          14: [contourint, contourint * 5],
-        },
-        contourLayer: "contours",
-        elevationKey: "ele",
-        levelKey: "level",
-        extent: 16256,
-        buffer: 1,
-      }),
-    ],
-    maxzoom: 14,
-  });
-
-  // Add landform vector source.
-  const contourVersion = document.querySelector('input[name="contour-version"]:checked').value;
-  if (contourVersion === "experimental") {
-    map.addSource("landforms", {
-      type: "vector",
-      tiles: [
-        selectedDemSource.landformProtocolUrl({
-          features: [
-            "knolls",
-            "depressions",
-            "banks",
-            "gullies",
-            "walls",
-            "formLines",
-            "brokenGround",
-            "boulders",
-          ],
-        }),
-      ],
-      maxzoom: 14,
-      minzoom: 14,
-    });
-
-    // Register landform icons.
-    registerLandformIcons(map);
-
-    // Re-add all landform layers.
-    landformLayers.forEach((layer) => {
-      if (!map.getLayer(layer.id)) {
-        map.addLayer(layer);
-      }
-    });
-  }
-
-  // Recreate contour layer.
-  if (!map.getLayer("contours")) {
-    map.addLayer({
-      id: "contours",
-      type: "line",
-      source: "contours",
-      "source-layer": "contours",
-      paint: {
-        "line-color": "rgba(0,0,0,0.5)",
-        "line-width": [
-          "match",
-          ["get", "level"],
-          1, 1,
-          0.5,
-        ],
-      },
-    });
-  }
-}

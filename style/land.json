@@ -97,6 +97,17 @@
       }
     },
     {
+      "id": "orchard",
+      "type": "fill",
+      "source": "osm",
+      "source-layer": "landcover",
+      "filter": ["in", "subclass", "orchard"],
+      "paint": {
+        "fill-pattern": "greenDot",
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.1, 13, 0.3, 14, 0.8]
+      }
+    },
+    {
       "id": "farmland",
       "type": "fill",
       "source": "osm",
@@ -105,6 +116,17 @@
       "paint": {
         "fill-color": "#febe50",
         "fill-opacity": 1
+      }
+    },
+    {
+      "id": "sand & farmland",
+      "type": "fill",
+      "source": "osm",
+      "source-layer": "landcover",
+      "filter": ["in", "subclass", "sand", "farmland"],
+      "paint": {
+        "fill-pattern": "dot",
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.1, 13, 0.3, 14, 0.8]
       }
     },
     {
@@ -138,6 +160,17 @@
       "paint": {
         "fill-color": "#c07635",
         "fill-opacity": 1
+      }
+    },
+    {
+      "id": "marsh",
+      "type": "fill",
+      "source": "osm",
+      "source-layer": "landcover",
+      "filter": ["in", "subclass", "swamp", "marsh", "mangrove", "bog", "wetland", "reedbed", "wet_meadow"],
+      "paint": {
+        "fill-pattern": "marsh",
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.1, 13, 0.3, 14, 0.8]
       }
     },
     {
