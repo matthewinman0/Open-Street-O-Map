@@ -42,7 +42,7 @@ function exportContours() {
                 [map.getCanvas().width, map.getCanvas().height]
             ],
             {
-                layers: ["contour-lines"]
+                layers: ["broken-ground", "contours", "form-lines", "walls", "walls-ruined", "gullies", "banks", "bank-ticks", "knolls", "depressions", "boulders"]
             }
         );
 
