@@ -1,5 +1,7 @@
 html, body {
     touch-action: none;
+    overflow-x: clip;
+    max-width: 100%;
 }
 body { margin: 0; }
 
