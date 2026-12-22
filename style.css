@@ -5,6 +5,10 @@ html, body {
 }
 body { margin: 0; }
 
+.editor-container {
+  overflow-anchor: none;
+}
+
 * {
   font-family: "JetBrains Mono", monospace;
 }
