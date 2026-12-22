@@ -159,4 +159,11 @@ details:hover {
     #hud {
         font-size: 11px;
     }
+
+    input,
+    textarea,
+    select,
+    [contenteditable="true"] {
+        font-size: max(16px, 1rem);
+    }
 }
