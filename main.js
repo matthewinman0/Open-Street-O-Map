@@ -6,6 +6,33 @@ let mapStyle = "Forest"; // default map style
 let terrainControl = null;
 const MAP_STATE_KEY = "osomap-map-state";
 
+const FIELDS = 'input, textarea, select, [contenteditable="true"]';
+
+const resetX = () => {
+  window.scrollTo({ left: 0, top: window.scrollY, behavior: 'instant' });
+  document.documentElement.scrollLeft = document.body.scrollLeft = 0;
+
+  if (window.visualViewport?.offsetLeft) {
+    const meta = document.querySelector('meta[name="viewport"]');
+    const content = meta?.content;
+    if (content) {
+      meta.content = `${content}, maximum-scale=1`;
+      requestAnimationFrame(() => (meta.content = content));
+    }
+  }
+};
+
+document.addEventListener('focusout', ({ target }) => {
+  if (!target.matches(FIELDS)) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement?.matches(FIELDS)) return;
+    resetX();
+    setTimeout(resetX, 250);
+  });
+});
+
+
+
 const colormap = {
     "0": "#FF000000",
     "1": "#FFFFFF",
